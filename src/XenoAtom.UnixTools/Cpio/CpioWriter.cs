@@ -8,10 +8,10 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace XenoAtom.UnixTools;
+namespace XenoAtom.UnixTools.Cpio;
 
 /// <summary>
-/// Provides a raw writer for CPIO archives. For a higher level API, use <see cref="UnixInMemoryFileSystem"/> and <see cref="UnixMemoryFileSystemExtensions.WriteTo(XenoAtom.UnixTools.UnixInMemoryFileSystem,XenoAtom.UnixTools.CpioWriter)"/>.
+/// Provides a raw writer for CPIO archives. For a higher level API, use <see cref="UnixInMemoryFileSystem"/> and <see cref="CpioFileSystemExtensions.WriteTo(UnixInMemoryFileSystem, CpioWriter)"/>.
 /// </summary>
 public sealed unsafe class CpioWriter : IDisposable
 {
@@ -71,7 +71,7 @@ public sealed unsafe class CpioWriter : IDisposable
 
         rawEntry2.c_magic = (uint)entry.EntryKind;
         rawEntry2.c_ino = entry.InodeNumber;
-        rawEntry2.c_mode = (uint)entry.FileType | ((uint)entry.Mode & 0x1FF);
+        rawEntry2.c_mode = (uint)entry.FileType | ((uint)entry.Mode & 0xFFF);
         rawEntry2.c_uid = entry.Uid;
         rawEntry2.c_gid = entry.Gid;
         rawEntry2.c_nlink = entry.HardLinkCount;

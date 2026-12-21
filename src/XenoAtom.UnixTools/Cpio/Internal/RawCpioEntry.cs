@@ -7,7 +7,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 
-namespace XenoAtom.UnixTools;
+namespace XenoAtom.UnixTools.Cpio;
 
 internal unsafe struct RawCpioEntry
 {

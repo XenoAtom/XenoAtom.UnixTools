@@ -13,6 +13,12 @@ public sealed class UnixInode
 {
     private object? _content;
     private DeviceId _deviceId;
+    private Dictionary<string, byte[]>? _extendedAttributes;
+
+    /// <summary>Gets the extended attributes shared by all links to this inode.</summary>
+    public IDictionary<string, byte[]> ExtendedAttributes => _extendedAttributes ??= new(StringComparer.Ordinal);
+
+    internal bool HasExtendedAttributes => _extendedAttributes is { Count: > 0 };
 
     internal UnixInode(long index, UnixFileKind fileKind, object? content = null)
     {
@@ -123,7 +129,7 @@ public sealed class UnixInode
             UnixFileKind.RegularFile => GetFileContent().CreateCopy().Data,
             UnixFileKind.SymbolicLink => GetSymbolicLinkTarget(),
             UnixFileKind.CharacterSpecialDevice => null,
-            UnixFileKind.BlockSpecialDevice => null,
+            UnixFileKind.BlockSpecialDevice or UnixFileKind.NamedPipe or UnixFileKind.Socket => null,
             _ => throw new ArgumentOutOfRangeException()
         };
         
@@ -146,6 +152,14 @@ public sealed class UnixInode
             copy.SetDeviceId(GetDeviceId());
         }
         
+        if (_extendedAttributes != null)
+        {
+            foreach (var (name, value) in _extendedAttributes)
+            {
+                copy.ExtendedAttributes.Add(name, (byte[])value.Clone());
+            }
+        }
+
         return copy;
     }
 }

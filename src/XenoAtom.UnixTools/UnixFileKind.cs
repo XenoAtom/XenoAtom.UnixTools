@@ -38,4 +38,10 @@ public enum UnixFileKind
     /// File type value for character special devices.
     /// </summary>
     CharacterSpecialDevice,
+
+    /// <summary>A named pipe (FIFO).</summary>
+    NamedPipe,
+
+    /// <summary>A Unix domain socket.</summary>
+    Socket,
 }

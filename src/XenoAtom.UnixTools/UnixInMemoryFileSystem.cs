@@ -20,6 +20,13 @@ public sealed class UnixInMemoryFileSystem
         RootDirectory = UnixDirectory.CreateRoot(this);
     }
 
+    /// <summary>Creates a named pipe or Unix domain socket without opening it.</summary>
+    public UnixSpecialFile CreateSpecialFile(string fullPath, UnixFileKind kind, bool createIntermediateDirectories = true)
+    {
+        ValidateFullPath(fullPath);
+        return RootDirectory.CreateSpecialFile(fullPath, kind, createIntermediateDirectories);
+    }
+
     internal long NextInodeIndex { get; set; }
 
     /// <summary>

@@ -1,9 +1,13 @@
 # configuration file for dotnet-releaser
 # Disable default packs - It will only publish NuGet and the Changelog
+profile = "custom"
 [msbuild]
-project = "XenoAtom.UnixTools.sln"
+project = "XenoAtom.UnixTools.slnx"
 [github]
 user = "XenoAtom"
 repo = "XenoAtom.UnixTools"
+[nuget]
+user = "xoofx"
+trusted_publishing = true
 [changelog]
 owners = ["xoofx"] # To avoid to be mentioned in the changelog

@@ -3,6 +3,7 @@
 // See license.txt file in the project root for full license information.
 
 using System.Text;
+using XenoAtom.UnixTools.Cpio;
 
 namespace XenoAtom.UnixTools.Tests;
 
@@ -29,6 +30,57 @@ public class CpioTests
         fsOut.ReadFrom(reader);
 
         CollectionAssert.AreEqual(fs.RootDirectory.EnumerateFileSystemEntries(SearchOption.AllDirectories).Select(x => x.FullPath).ToList(), fsOut.RootDirectory.EnumerateFileSystemEntries(SearchOption.AllDirectories).Select(x => x.FullPath).ToList());
+    }
+
+    [TestMethod]
+    public void SubtreeModesAndLinks()
+    {
+        var fs = new UnixInMemoryFileSystem();
+        var directory = fs.CreateDirectory("/export");
+        directory.Uid = 34;
+        var file = directory.CreateFile("file", "content");
+        file.Mode |= UnixFileMode.SetUser | UnixFileMode.SetGroup;
+        fs.CreateHardLink("/outside", file);
+        directory.CreateSpecialFile("socket", UnixFileKind.Socket);
+        using var buffer = new MemoryStream();
+        using (var writer = new CpioWriter(buffer, true)) directory.WriteTo(writer);
+        Assert.AreEqual(0xC000, (int)CpioFileType.Socket);
+
+        buffer.Position = 0;
+        using var reader = new CpioReader(buffer);
+        var target = fs.CreateDirectory("/target");
+        target.ReadFrom(reader);
+        Assert.AreEqual(34u, target.Uid);
+        Assert.AreEqual(0u, fs.RootDirectory.Uid);
+        Assert.AreEqual(UnixFileKind.Socket, target["socket"].FileKind);
+        Assert.AreEqual(1u, target["file"].HardLinkCount);
+        Assert.AreEqual(file.Mode, target["file"].Mode);
+        Assert.AreEqual("content", ((UnixFile)target["file"]).ReadAllText());
+    }
+
+    [TestMethod]
+    public void NonSeekableLinkPadding()
+    {
+        using var image = new MemoryStream();
+        using (var writer = new CpioWriter(image, true))
+        {
+            writer.AddEntry(new CpioEntry { Name = "link", FileType = CpioFileType.SymbolicLink, LinkName = "target" });
+            writer.AddEntry(new CpioEntry { Name = "target", FileType = CpioFileType.RegularFile, DataStream = new MemoryStream([1, 2, 3]) });
+        }
+        using var reader = new CpioReader(new NonSeekable(image.ToArray()));
+        Assert.IsTrue(reader.TryGetNextEntry(out var link));
+        Assert.AreEqual("target", link.LinkName);
+        Assert.IsTrue(reader.TryGetNextEntry(out var file));
+        Assert.IsNotNull(file.DataStream);
+        Assert.AreEqual(1, file.DataStream.ReadByte());
+        Assert.ThrowsExactly<InvalidOperationException>(() => reader.TryGetNextEntry(out _));
+        file.DataStream.CopyTo(Stream.Null);
+        Assert.IsFalse(reader.TryGetNextEntry(out _));
+    }
+
+    private sealed class NonSeekable(byte[] data) : MemoryStream(data)
+    {
+        public override bool CanSeek => false;
     }
 
     [TestMethod]
@@ -72,6 +124,7 @@ public class CpioTests
             Assert.AreEqual(entry.ModificationTime, entryOut.ModificationTime);
             Assert.AreEqual(entry.Checksum, entryOut.Checksum);
 
+            Assert.IsNotNull(entryOut.DataStream);
             Assert.AreEqual(entry.DataStream.Length, entryOut.DataStream.Length);
 
             var contentIn = new MemoryStream();

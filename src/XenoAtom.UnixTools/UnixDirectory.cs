@@ -109,6 +109,20 @@ public sealed class UnixDirectory : UnixFileSystemEntry
         return device;
     }
 
+    /// <summary>Creates a named pipe or Unix domain socket without opening it.</summary>
+    public UnixSpecialFile CreateSpecialFile(string path, UnixFileKind kind, bool createIntermediateDirectories = false)
+    {
+        if (kind is not (UnixFileKind.NamedPipe or UnixFileKind.Socket))
+        {
+            throw new ArgumentOutOfRangeException(nameof(kind));
+        }
+
+        var (dir, name) = ResolveEntryForCreate(path, createIntermediateDirectories);
+        var file = new UnixSpecialFile(name, CreateNode(kind));
+        dir.AddEntry(file);
+        return file;
+    }
+
     /// <summary>
     /// Creates a symbolic link in this directory.
     /// </summary>
@@ -500,6 +514,7 @@ public sealed class UnixDirectory : UnixFileSystemEntry
         {
             UnixFileKind.Directory => new UnixDirectory(newName, newInode),
             UnixFileKind.RegularFile => new UnixFile(newName, newInode),
+            UnixFileKind.NamedPipe or UnixFileKind.Socket => new UnixSpecialFile(newName, newInode),
             UnixFileKind.SymbolicLink => new UnixSymbolicLink(newName, newInode),
             UnixFileKind.CharacterSpecialDevice or UnixFileKind.BlockSpecialDevice => new UnixDeviceFile(newName, newInode),
             _ => throw new ArgumentOutOfRangeException()
@@ -621,7 +636,7 @@ public sealed class UnixDirectory : UnixFileSystemEntry
             UnixFileKind.RegularFile => UnixFile.DefaultMode,
             UnixFileKind.SymbolicLink => UnixSymbolicLink.DefaultMode,
             UnixFileKind.CharacterSpecialDevice => UnixFile.DefaultMode,
-            UnixFileKind.BlockSpecialDevice => UnixFile.DefaultMode,
+            UnixFileKind.BlockSpecialDevice or UnixFileKind.NamedPipe or UnixFileKind.Socket => UnixFile.DefaultMode,
             _ => node.Mode
         };
 

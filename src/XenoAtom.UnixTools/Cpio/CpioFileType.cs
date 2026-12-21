@@ -2,7 +2,7 @@
 // Licensed under the BSD-Clause 2 license.
 // See license.txt file in the project root for full license information.
 
-namespace XenoAtom.UnixTools;
+namespace XenoAtom.UnixTools.Cpio;
 
 /// <summary>
 /// Defines a CPIO file type.
@@ -20,7 +20,7 @@ public enum CpioFileType
     /// <remarks>
     /// Octal value: 0140000
     /// </remarks>
-    Socket = 0xE000,
+    Socket = 0xC000,
 
     /// <summary>
     /// File type value for symbolic links.

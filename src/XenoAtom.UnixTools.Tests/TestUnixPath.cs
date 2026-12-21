@@ -20,7 +20,7 @@ public class TestUnixPath
         Assert.IsTrue(ReferenceEquals(result, "../a/b/c"), "Should return the same reference");
     }
 
-    [DataTestMethod]
+    [TestMethod]
     [DataRow("", ".")]
     [DataRow("/", "/")]
     [DataRow("/a/b/c", "/a/b/c")]
@@ -57,7 +57,7 @@ public class TestUnixPath
         Assert.AreEqual(expected, normalized);
     }
 
-    [DataTestMethod]
+    [TestMethod]
     [DataRow("", "", "")]
     [DataRow("/", "", "/")]
     [DataRow("", "/", "/")]
@@ -73,7 +73,7 @@ public class TestUnixPath
         Assert.AreEqual(expected, combined);
     }
 
-    [DataTestMethod]
+    [TestMethod]
     [DataRow("", "", "", "")]
     [DataRow("/", "", "", "/")]
     [DataRow("", "/", "", "/")]

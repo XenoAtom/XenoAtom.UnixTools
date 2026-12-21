@@ -5,7 +5,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 
-namespace XenoAtom.UnixTools;
+namespace XenoAtom.UnixTools.Cpio;
 
 internal struct RawCpioEntry2
 {

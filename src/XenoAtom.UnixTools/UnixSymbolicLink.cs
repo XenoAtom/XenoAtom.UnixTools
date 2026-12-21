@@ -18,7 +18,6 @@ public sealed class UnixSymbolicLink : UnixFileSystemEntry
     
     internal UnixSymbolicLink(string name, UnixInode node) : base(name, node)
     {
-        Mode = DefaultMode;
     }
 
     /// <summary>

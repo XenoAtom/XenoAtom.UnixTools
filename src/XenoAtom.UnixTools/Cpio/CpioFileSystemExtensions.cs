@@ -2,16 +2,15 @@
 // Licensed under the BSD-Clause 2 license.
 // See license.txt file in the project root for full license information.
 
-using System.ComponentModel.Design;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace XenoAtom.UnixTools;
+namespace XenoAtom.UnixTools.Cpio;
 
 /// <summary>
 /// Extensions for <see cref="UnixInMemoryFileSystem"/>.
 /// </summary>
-public static class UnixMemoryFileSystemExtensions
+public static class CpioFileSystemExtensions
 {
     /// <summary>
     /// Reads the content of a CPIO archive into this file system.
@@ -53,7 +52,7 @@ public static class UnixMemoryFileSystemExtensions
             {
                 if (path == rootDirectory.FullPath)
                 {
-                    fsEntry = fs.RootDirectory;
+                    fsEntry = rootDirectory;
                 }
                 else
                 {
@@ -81,6 +80,10 @@ public static class UnixMemoryFileSystemExtensions
                             break;
                         case CpioFileType.SymbolicLink:
                             fsEntry = fs.CreateSymbolicLink(path, entry.LinkName!);
+                            break;
+                        case CpioFileType.NamedPipe:
+                        case CpioFileType.Socket:
+                            fsEntry = fs.CreateSpecialFile(path, entry.FileType == CpioFileType.NamedPipe ? UnixFileKind.NamedPipe : UnixFileKind.Socket);
                             break;
                         case CpioFileType.CharacterSpecialDevice:
                             fsEntry = fs.CreateDevice(path, UnixFileKind.CharacterSpecialDevice, entry.Device);
@@ -121,6 +124,16 @@ public static class UnixMemoryFileSystemExtensions
     {
         rootDirectory.VerifyAttached();
 
+        // Links outside an exported subtree must not suppress the last local file payload.
+        var localLinks = new Dictionary<UnixInode, uint>();
+        if (!rootDirectory.IsRoot)
+        {
+            foreach (var child in rootDirectory.EnumerateFileSystemEntries(SearchOption.AllDirectories))
+            {
+                if (child is UnixFile && child.HardLinkCount > 1)
+                    CollectionsMarshal.GetValueRefOrAddDefault(localLinks, child.Inode, out _)++;
+            }
+        }
         var mapEntryToHardLinkCount = new Dictionary<UnixInode, uint>();
         var stack = new Stack<UnixFileSystemEntry>();
         var subEntries = new List<UnixFileSystemEntry>();
@@ -141,12 +154,13 @@ public static class UnixMemoryFileSystemExtensions
             // to write the content only once for the last hardlink
             MemoryStream? content = null;
             uint length = 0;
+            uint linkCount = localLinks.GetValueOrDefault(entry.Inode, entry.HardLinkCount);
             if (entry.FileKind == UnixFileKind.RegularFile)
             {
                 ref var hardLinkCount = ref CollectionsMarshal.GetValueRefOrAddDefault(mapEntryToHardLinkCount, entry.Inode, out var exists);
                 if (!exists)
                 {
-                    hardLinkCount = entry.HardLinkCount;
+                    hardLinkCount = linkCount;
                 }
 
                 hardLinkCount--;
@@ -160,7 +174,7 @@ public static class UnixMemoryFileSystemExtensions
                 }
             }
 
-            var relativeName = entry.Name.Length == 0 ? "." : entry.FullPath.Substring(rootPathLength); // Discard the leading /
+            var relativeName = entry == rootDirectory ? "." : entry.FullPath[rootPathLength..];
             writer.AddEntry(new CpioEntry
             {
                 Name = relativeName,
@@ -169,6 +183,7 @@ public static class UnixMemoryFileSystemExtensions
                 {
                     UnixDirectory => CpioFileType.Directory,
                     UnixFile => CpioFileType.RegularFile,
+                    UnixSpecialFile special => special.FileKind == UnixFileKind.NamedPipe ? CpioFileType.NamedPipe : CpioFileType.Socket,
                     UnixSymbolicLink => CpioFileType.SymbolicLink,
                     UnixDeviceFile device => device.FileKind switch
                     {
@@ -183,7 +198,7 @@ public static class UnixMemoryFileSystemExtensions
                 Gid = entry.Gid,
                 Length = length,
                 Dev = entry.Dev,
-                HardLinkCount = entry.HardLinkCount,
+                HardLinkCount = linkCount,
                 Device = entry is UnixDeviceFile deviceFile ? deviceFile.Device : default,
                 ModificationTime = entry.LastModifiedTime,
                 DataStream = content,

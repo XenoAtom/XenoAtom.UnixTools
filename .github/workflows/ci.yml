@@ -5,14 +5,20 @@ on:
     paths-ignore:
     - 'doc/**'
     - 'img/**'
-    - 'readme.md'
+    - '*.md'
   pull_request:
 
 jobs:
   build:
+    permissions:
+      id-token: write
+      contents: write
     runs-on: 'ubuntu-latest'
     steps:
+      # dotnet-releaser uses GitHub OIDC for NuGet trusted publishing.
       - name: "Build, Test, Pack and Publish"
         uses: xoofx/.github/.github/actions/dotnet-releaser-action@main
         with:
-          NUGET_TOKEN: ${{ secrets.NUGET_TOKEN }}
+          dotnet-version: |
+            10.0.x
+            11.0.x

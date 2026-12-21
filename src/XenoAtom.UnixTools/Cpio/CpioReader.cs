@@ -8,7 +8,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace XenoAtom.UnixTools;
+namespace XenoAtom.UnixTools.Cpio;
 
 /// <summary>
 /// Provides a reader for CPIO archives.
@@ -68,18 +68,11 @@ public sealed unsafe class CpioReader : IDisposable
             // If the stream is not seekable, we need to align on the expected position for the next entry
             var delta = position - _previousDataStream.PositionInSuperStream;
             Debug.Assert(delta >= 0);
-            if (delta > 0)
+            if (delta != _nextSkipPaddingLength)
             {
-                if (delta > 3)
-                {
-                    throw new InvalidOperationException("Cannot read the next entry until the previous data stream has been fully read");
-                }
-                stream.ReadExactly(_tempBuffer, 0, (int)delta);
+                throw new InvalidOperationException("Cannot read the next entry until the previous data stream has been fully read");
             }
-        }
-        else if (_nextSkipPaddingLength > 0)
-        {
-            stream.ReadExactly(_tempBuffer, 0, (int)_nextSkipPaddingLength);
+            stream.ReadExactly(_tempBuffer.AsSpan(0, _nextSkipPaddingLength));
         }
 
         ref var pTemp = ref MemoryMarshal.GetReference(new Span<byte>(_tempBuffer));
@@ -105,8 +98,8 @@ public sealed unsafe class CpioReader : IDisposable
         {
             EntryKind = (CpioEntryKind)rawEntry2.c_magic,
             InodeNumber = rawEntry2.c_ino,
-            FileType = (CpioFileType)(rawEntry2.c_mode & ~0x1FF),
-            Mode = (UnixFileMode)(rawEntry2.c_mode & 0x1FF),
+            FileType = (CpioFileType)(rawEntry2.c_mode & 0xF000),
+            Mode = (UnixFileMode)(rawEntry2.c_mode & 0xFFF),
             Uid = rawEntry2.c_uid,
             Gid = rawEntry2.c_gid,
             HardLinkCount = rawEntry2.c_nlink,
@@ -167,6 +160,7 @@ public sealed unsafe class CpioReader : IDisposable
             // Decode the symbolic link
             if (entry.FileType == CpioFileType.SymbolicLink)
             {
+                if (fileSize > Array.MaxLength) throw new InvalidDataException("Symbolic link target is too long.");
                 if (tempBuffer.Length < fileSize)
                 {
                     ArrayPool<byte>.Shared.Return(tempBuffer);
@@ -201,17 +195,11 @@ public sealed unsafe class CpioReader : IDisposable
         // Calculate the position for the next entry
         offset = AlignHelper.AlignUp(position + fileSize, 4);
 
-        // Skip the padding for the symbolic link or the trailer (because this is the last expected entry)
-        // For a data stream, it will be skipped on the next read
-        if (isTrailer || (entry.FileType == CpioFileType.SymbolicLink && offset != position))
+        // A link's payload has already been consumed. Only regular files defer padding.
+        _nextSkipPaddingLength = (int)(offset - position - fileSize);
+        if (_previousDataStream == null && _nextSkipPaddingLength != 0)
         {
-            // Skip the padding for the symbolic link
-            stream.ReadExactly(tempBuffer, 0, (int)(offset - position));
-            _nextSkipPaddingLength = 0;
-        }
-        else
-        {
-            _nextSkipPaddingLength = (int)(offset - position);
+            stream.ReadExactly(tempBuffer.AsSpan(0, _nextSkipPaddingLength));
         }
         _positionInSuperStream = offset;
         

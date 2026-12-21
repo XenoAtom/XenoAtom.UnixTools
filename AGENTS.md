@@ -7,7 +7,7 @@ Paths and commands below are relative to the project root unless noted otherwise
 ## Orientation
 
 - Solution: `src/XenoAtom.UnixTools.slnx`
-- Library: `src/XenoAtom.UnixTools/`. Shared Unix types live in `XenoAtom.UnixTools`. The `Cpio/` and `Erofs/` folders contain each format's reader, writer and filesystem extensions in the corresponding namespace.
+- Library: `src/XenoAtom.UnixTools/`. Shared Unix types live in `XenoAtom.UnixTools`. `Cpio/` and `Erofs/` contain readers, writers and filesystem extensions. `Tar/` bridges `System.Formats.Tar` to the in-memory filesystem; keep the tar codec in the BCL.
 - Tests: `src/XenoAtom.UnixTools.Tests/` (MSTest), including native interoperability checks.
 - Docs to keep in sync with behavior: `readme.md` (also the NuGet readme). Document supported formats, limitations and migration steps for breaking changes.
 

@@ -11,11 +11,11 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <Description>Unix paths, an in-memory filesystem, CPIO archives and EROFS images for .NET 11.</Description>
+    <Description>Unix paths, an in-memory filesystem, CPIO and tar archives, and EROFS images for .NET 11.</Description>
     <Copyright>Alexandre Mutel</Copyright>
     <NeutralLanguage>en-US</NeutralLanguage>
     <Authors>Alexandre Mutel</Authors>
-    <PackageTags>unix;cpio;erofs;filesystem</PackageTags>
+    <PackageTags>unix;cpio;erofs;tar;filesystem</PackageTags>
     <PackageReadmeFile>readme.md</PackageReadmeFile>
     <PackageIcon>XenoAtom.UnixTools.png</PackageIcon>
     <PackageProjectUrl>https://github.com/XenoAtom/XenoAtom.UnixTools</PackageProjectUrl>

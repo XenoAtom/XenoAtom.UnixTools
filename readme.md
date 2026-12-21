@@ -9,7 +9,8 @@ Unix tooling for .NET 11 at build time and runtime. The library is NativeAOT-com
 ## ✨ Features
 
 - **EROFS**: Read, build and write read-only filesystem images, including Zstandard and DEFLATE compression.
-- **CPIO**: Read and write newc archives.
+- **CPIO**: Read and write newc archives, with optional reproducible metadata.
+- **Tar**: Import and export in-memory trees with .NET's `System.Formats.Tar`. No additional packages are needed.
 - **UnixInMemoryFileSystem**: Work with files, directories, symbolic and hard links, devices, named pipes and sockets on any host.
 - **UnixPath**: Manipulate Unix paths independently of the host OS.
 
@@ -21,9 +22,11 @@ Static calls to `UnixMemoryFileSystemExtensions` now use `CpioFileSystemExtensio
 Shared Unix types remain in the root namespace.
 
 ```csharp
+using System.Formats.Tar;
 using XenoAtom.UnixTools;
 using XenoAtom.UnixTools.Cpio;
 using XenoAtom.UnixTools.Erofs;
+using XenoAtom.UnixTools.Tar;
 ```
 
 ### EROFS
@@ -130,6 +133,54 @@ metadata. Timestamps must fit in unsigned 32-bit Unix seconds. Regular hard link
 an inode and only the last name in the exported subtree carries the data. Byte arrays
 are read directly without copying them into another payload buffer.
 
+### Tar
+
+Use `XenoAtom.UnixTools.Tar` with a BCL `TarReader` or `TarWriter`. Both a filesystem
+and an attached directory support `ReadFrom` and `WriteTo`. The caller owns the reader
+and writer. File data is copied on import and remains available after the reader closes.
+
+```csharp
+var fs = new UnixInMemoryFileSystem();
+var destination = fs.CreateDirectory("/usr/dotnet");
+using (var reader = new TarReader(File.OpenRead("sdk.tar")))
+{
+    destination.ReadFrom(reader, new TarReadOptions
+    {
+        EntryFilter = path => path != "/usr/dotnet/sdk" &&
+                              !path.StartsWith("/usr/dotnet/sdk/", StringComparison.Ordinal),
+        MaxTotalBytes = 256L * 1024 * 1024
+    });
+}
+
+using var writer = new TarWriter(File.Create("runtime.tar"));
+destination.WriteTo(writer, new TarWriteOptions
+{
+    Format = TarEntryFormat.Pax,
+    NormalizedTimestamp = DateTimeOffset.UnixEpoch,
+    NormalizeOwnershipToRoot = true
+});
+```
+
+- Paths starting with `/` or `./` are relative to the import root. The filter receives
+  validated, normalized absolute destination paths, one entry at a time. Rejecting a
+  directory alone does not filter its children. The default 512 MiB limit counts accepted
+  regular file bytes, including overwrites, not hard links or skipped entries.
+  Set `MaxTotalBytes = long.MaxValue` to remove the practical cumulative limit.
+  Each file must still fit in a .NET byte array.
+- Import rejects escaping paths, malformed names and non-directory parents. It never follows
+  symlinks. Absolute targets and relative targets that lexically escape the import root
+  require separate opt-ins: `AllowAbsoluteSymlinks` and `AllowEscapingSymlinks`.
+  Hard links must name an existing regular file under that root. Directories merge;
+  replacing a non-directory requires `Overwrite = true`. Errors do not undo earlier entries.
+- Export writes `.` and visits children in ordinal name order by default
+  (`DeterministicOrder`). Only the first name for each regular inode carries data.
+  Entries preserve Unix permissions, numeric ownership and modification times within
+  the chosen format's limits. Supported formats are Pax (default), Ustar, GNU and V7.
+  Devices and FIFOs require a POSIX format; sockets are not supported.
+- For byte-identical tar output across processes, choose Ustar when its path and
+  metadata limits fit and normalize ownership and timestamps. The .NET Pax writer
+  includes the process ID in generated extended-header names.
+
 ## Testing
 
 From `src/`, run `dotnet test -c Release`. To include the native interoperability test,
@@ -146,11 +197,11 @@ $env:UNIXTOOLS_NATIVE = "docker"
 dotnet test -c Release
 ```
 
-The test uses a disposable Debian container, downloads `erofs-utils`, GNU `cpio` and
-`attr`, then exchanges images in both directions. It needs network access but no
+The test uses a disposable Debian container with GNU `tar`, GNU `cpio`, `erofs-utils`
+and `attr` to exchange archives and images in both directions. It needs network access but no
 privileged container or filesystem mount. Use `--filter TestCategory=Native` to run
 only that test. On Linux, `UNIXTOOLS_NATIVE=local` uses installed tools instead
-(`mkfs.erofs` and `fsck.erofs` with LZ4 and DEFLATE, GNU `cpio`; Zstandard is tested
+(`mkfs.erofs` and `fsck.erofs` with LZ4 and DEFLATE, GNU `cpio` and GNU `tar`; Zstandard is tested
 when available). On GitHub Actions the test defaults to Docker, including Zstandard,
 unless `UNIXTOOLS_NATIVE` explicitly selects another mode.
 

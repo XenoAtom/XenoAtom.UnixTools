@@ -19,6 +19,7 @@ if command -v setfattr >/dev/null; then
     setfattr -n user.note -v example data
 fi
 find . -print | cpio --quiet -o -H newc > "$base/native.cpio"
+tar --format=pax -cf "$base/native.tar" .
 make_image() {
     image=$1
     shift
@@ -45,6 +46,9 @@ check_tree() {
     test -p "$1/pipe"
 }
 check_tree cpio
+mkdir tar
+tar --no-same-owner -xf "$base/managed.tar" -C tar
+check_tree tar
 for image in "$base"/managed-*.erofs; do
     if [ "$image" = "$base/managed-Zstandard.erofs" ] && [ ! -f "$base/zstd.erofs" ]; then continue; fi
     echo "Validating $image"

@@ -3,9 +3,11 @@
 // See license.txt file in the project root for full license information.
 
 using System.Diagnostics;
+using System.Formats.Tar;
 using System.Text;
 using XenoAtom.UnixTools.Cpio;
 using XenoAtom.UnixTools.Erofs;
+using XenoAtom.UnixTools.Tar;
 
 namespace XenoAtom.UnixTools.Tests;
 
@@ -38,6 +40,9 @@ public class NativeFileSystemTests
             fs.CreateFile("/data", data);
             using (var cpio = new CpioWriter(File.Create(PathTo("managed.cpio"))))
                 fs.WriteTo(cpio, new CpioWriteOptions { NormalizedTimestamp = DateTimeOffset.UnixEpoch, NormalizeOwnershipToRoot = true });
+
+            using (var tar = new TarWriter(File.Create(PathTo("managed.tar"))))
+                fs.WriteTo(tar, new TarWriteOptions { NormalizedTimestamp = DateTimeOffset.UnixEpoch, NormalizeOwnershipToRoot = true });
 
             var mixed = new byte[200_123];
             new Random(42).NextBytes(mixed.AsSpan(65536, 65536));
@@ -94,6 +99,13 @@ public class NativeFileSystemTests
                 var imported = new UnixInMemoryFileSystem();
                 imported.ReadFrom(cpio);
                 Verify(imported, data);
+            }
+            using (var tar = new TarReader(File.OpenRead(PathTo("native.tar"))))
+            {
+                var imported = new UnixInMemoryFileSystem();
+                imported.ReadFrom(tar);
+                Verify(imported, data);
+                Assert.AreEqual("./dir/file", ((UnixSymbolicLink)imported.GetEntry("/symlink")).Target);
             }
             foreach (var name in new[] { "plain", "chunked", "lz4", "big", "full", "deflate", "zstd" })
             {

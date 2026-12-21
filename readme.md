@@ -111,6 +111,25 @@ fs.CreateFile("/dir1/file1.txt", "Hello World");
 }
 ```
 
+For reproducible newc output, pass options to `fs.WriteTo` or `directory.WriteTo`:
+
+```csharp
+using var writer = new CpioWriter(File.Create("initramfs.cpio"));
+fs.WriteTo(writer, new CpioWriteOptions
+{
+    NormalizedTimestamp = DateTimeOffset.UnixEpoch,
+    NormalizeOwnershipToRoot = true
+});
+```
+
+By default, `CpioWriteOptions` visits children in ordinal name order and numbers distinct
+inodes from one, writing a zero filesystem device ID. Set `DeterministicOrder` or
+`NormalizeInodeNumbers` to `false` to opt out. Omitting options or passing `null` keeps
+the original traversal, inode numbers and device IDs. Normalization never edits source
+metadata. Timestamps must fit in unsigned 32-bit Unix seconds. Regular hard links share
+an inode and only the last name in the exported subtree carries the data. Byte arrays
+are read directly without copying them into another payload buffer.
+
 ## Testing
 
 From `src/`, run `dotnet test -c Release`. To include the native interoperability test,

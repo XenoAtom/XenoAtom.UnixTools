@@ -36,7 +36,8 @@ public class NativeFileSystemTests
             fs.CreateSymbolicLink("/symlink", "dir/file");
             fs.CreateSpecialFile("/pipe", UnixFileKind.NamedPipe);
             fs.CreateFile("/data", data);
-            using (var cpio = new CpioWriter(File.Create(PathTo("managed.cpio")))) fs.WriteTo(cpio);
+            using (var cpio = new CpioWriter(File.Create(PathTo("managed.cpio"))))
+                fs.WriteTo(cpio, new CpioWriteOptions { NormalizedTimestamp = DateTimeOffset.UnixEpoch, NormalizeOwnershipToRoot = true });
 
             var mixed = new byte[200_123];
             new Random(42).NextBytes(mixed.AsSpan(65536, 65536));

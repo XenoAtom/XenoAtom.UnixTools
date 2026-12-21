@@ -3,7 +3,6 @@
 // See license.txt file in the project root for full license information.
 
 using System.Runtime.InteropServices;
-using System.Text;
 
 namespace XenoAtom.UnixTools.Cpio;
 
@@ -108,120 +107,94 @@ public static class CpioFileSystemExtensions
         }
     }
 
-    /// <summary>
-    /// Writes the content of this file system to a CPIO archive.
-    /// </summary>
-    /// <param name="fs">The filesystem to create the archive from.</param>
-    /// <param name="writer">The CPIO writer receiving the archive.</param>
-    public static void WriteTo(this UnixInMemoryFileSystem fs, CpioWriter writer) => fs.RootDirectory.WriteTo(writer);
+    /// <summary>Writes the filesystem with its original metadata and leaves the writer open.</summary>
+    public static void WriteTo(this UnixInMemoryFileSystem fs, CpioWriter writer) => fs.WriteTo(writer, null);
 
-    /// <summary>
-    /// Writes the content of this directory to a CPIO archive.
-    /// </summary>
-    /// <param name="rootDirectory">The root directory to create the archive from.</param>
-    /// <param name="writer">The CPIO writer receiving the archive.</param>
-    public static void WriteTo(this UnixDirectory rootDirectory, CpioWriter writer)
+    /// <summary>Writes the filesystem to a caller-owned writer. Null options preserve original inode and device numbers.</summary>
+    /// <exception cref="ArgumentOutOfRangeException">The normalized timestamp is outside the newc range.</exception>
+    public static void WriteTo(this UnixInMemoryFileSystem fs, CpioWriter writer, CpioWriteOptions? options)
     {
-        rootDirectory.VerifyAttached();
+        ArgumentNullException.ThrowIfNull(fs);
+        fs.RootDirectory.WriteTo(writer, options);
+    }
 
-        // Links outside an exported subtree must not suppress the last local file payload.
+    /// <summary>Writes this subtree with its original metadata and leaves the writer open.</summary>
+    public static void WriteTo(this UnixDirectory rootDirectory, CpioWriter writer) => rootDirectory.WriteTo(writer, null);
+
+    /// <summary>Writes this directory as the archive root. The caller owns the writer and must dispose it to write the trailer.</summary>
+    /// <remarks>Null options retain the original inode numbers and filesystem device IDs. Only links within this subtree count.</remarks>
+    /// <exception cref="ArgumentOutOfRangeException">The normalized timestamp is outside the newc range.</exception>
+    /// <exception cref="InvalidDataException">The tree contains an unsupported entry or a directory hard link.</exception>
+    public static void WriteTo(this UnixDirectory rootDirectory, CpioWriter writer, CpioWriteOptions? options)
+    {
+        ArgumentNullException.ThrowIfNull(rootDirectory);
+        ArgumentNullException.ThrowIfNull(writer);
+        rootDirectory.VerifyAttached();
+        var timestamp = options?.NormalizedTimestamp;
+        if (timestamp?.ToUnixTimeSeconds() is < 0 or > uint.MaxValue)
+            throw new ArgumentOutOfRangeException(nameof(CpioWriteOptions.NormalizedTimestamp), timestamp,
+                "The newc timestamp must fit in unsigned 32-bit Unix seconds.");
+
+        bool rootOwner = options?.NormalizeOwnershipToRoot == true;
+        var numbers = options?.NormalizeInodeNumbers == true ? new Dictionary<UnixInode, uint>() : null;
         var localLinks = new Dictionary<UnixInode, uint>();
         if (!rootDirectory.IsRoot)
         {
-            foreach (var child in rootDirectory.EnumerateFileSystemEntries(SearchOption.AllDirectories))
+            foreach (var (child, _) in ArchiveExport.Enumerate(rootDirectory, deterministic: false))
             {
                 if (child is UnixFile && child.HardLinkCount > 1)
                     CollectionsMarshal.GetValueRefOrAddDefault(localLinks, child.Inode, out _)++;
             }
         }
-        var mapEntryToHardLinkCount = new Dictionary<UnixInode, uint>();
-        var stack = new Stack<UnixFileSystemEntry>();
-        var subEntries = new List<UnixFileSystemEntry>();
-        stack.Push(rootDirectory);
 
-        var rootPath = rootDirectory.FullPath;
-        var rootPathLength = rootPath.Length;
-        if (!rootPath.EndsWith('/'))
+        var remaining = new Dictionary<UnixInode, uint>();
+        using var scratch = new MemoryStream();
+        foreach (var (entry, path) in ArchiveExport.Enumerate(rootDirectory, options?.DeterministicOrder == true))
         {
-            rootPathLength++;
-        }
-
-        while (stack.Count > 0)
-        {
-            var entry = stack.Pop();
-
-            // For hardlinks, we need to keep track of the hardlink count
-            // to write the content only once for the last hardlink
-            MemoryStream? content = null;
-            uint length = 0;
-            uint linkCount = localLinks.GetValueOrDefault(entry.Inode, entry.HardLinkCount);
-            if (entry.FileKind == UnixFileKind.RegularFile)
+            uint number = (uint)entry.Inode.Index;
+            if (numbers is not null && !numbers.TryGetValue(entry.Inode, out number))
             {
-                ref var hardLinkCount = ref CollectionsMarshal.GetValueRefOrAddDefault(mapEntryToHardLinkCount, entry.Inode, out var exists);
-                if (!exists)
-                {
-                    hardLinkCount = linkCount;
-                }
-
-                hardLinkCount--;
-
-                if (hardLinkCount == 0 && entry is UnixFile file)
-                {
-                    content = new MemoryStream();
-                    file.Content.CopyTo(content, Encoding.UTF8);
-                    length = (uint)content.Length;
-                    content.Position = 0;
-                }
+                number = (uint)numbers.Count + 1;
+                numbers.Add(entry.Inode, number);
             }
 
-            var relativeName = entry == rootDirectory ? "." : entry.FullPath[rootPathLength..];
+            uint links = localLinks.GetValueOrDefault(entry.Inode, entry.HardLinkCount);
+            var file = entry as UnixFile;
+            if (file is not null && links > 1)
+            {
+                // In newc only the last name for a regular inode carries its bytes.
+                ref uint count = ref CollectionsMarshal.GetValueRefOrAddDefault(remaining, entry.Inode, out bool exists);
+                if (!exists) count = links;
+                if (--count != 0) file = null;
+            }
+
+            using var payload = new ArchiveExport.Payload(file, scratch);
             writer.AddEntry(new CpioEntry
             {
-                Name = relativeName,
-                InodeNumber = (uint)entry.Inode.Index,
-                FileType = entry switch
+                Name = path,
+                InodeNumber = number,
+                FileType = entry.FileKind switch
                 {
-                    UnixDirectory => CpioFileType.Directory,
-                    UnixFile => CpioFileType.RegularFile,
-                    UnixSpecialFile special => special.FileKind == UnixFileKind.NamedPipe ? CpioFileType.NamedPipe : CpioFileType.Socket,
-                    UnixSymbolicLink => CpioFileType.SymbolicLink,
-                    UnixDeviceFile device => device.FileKind switch
-                    {
-                        UnixFileKind.CharacterSpecialDevice => CpioFileType.CharacterSpecialDevice,
-                        UnixFileKind.BlockSpecialDevice => CpioFileType.BlockSpecialDevice,
-                        _ => throw new InvalidDataException($"Unsupported device type {device.FileKind}")
-                    },
-                    _ => throw new InvalidDataException($"Unsupported entry type {entry.GetType()}")
+                    UnixFileKind.Directory => CpioFileType.Directory,
+                    UnixFileKind.RegularFile => CpioFileType.RegularFile,
+                    UnixFileKind.NamedPipe => CpioFileType.NamedPipe,
+                    UnixFileKind.Socket => CpioFileType.Socket,
+                    UnixFileKind.SymbolicLink => CpioFileType.SymbolicLink,
+                    UnixFileKind.CharacterSpecialDevice => CpioFileType.CharacterSpecialDevice,
+                    UnixFileKind.BlockSpecialDevice => CpioFileType.BlockSpecialDevice,
+                    _ => throw new InvalidDataException($"Unsupported CPIO entry type {entry.FileKind}.")
                 },
                 Mode = entry.Mode,
-                Uid = entry.Uid,
-                Gid = entry.Gid,
-                Length = length,
-                Dev = entry.Dev,
-                HardLinkCount = linkCount,
-                Device = entry is UnixDeviceFile deviceFile ? deviceFile.Device : default,
-                ModificationTime = entry.LastModifiedTime,
-                DataStream = content,
+                Uid = rootOwner ? 0 : entry.Uid,
+                Gid = rootOwner ? 0 : entry.Gid,
+                Length = checked((uint)(payload.Stream?.Length ?? 0)),
+                Dev = numbers is null ? entry.Dev : default,
+                HardLinkCount = links,
+                Device = entry is UnixDeviceFile device ? device.Device : default,
+                ModificationTime = timestamp ?? entry.LastModifiedTime,
+                DataStream = payload.Stream,
                 LinkName = entry is UnixSymbolicLink link ? link.Target : null
             });
-
-            // Proceed to children
-            if (entry is UnixDirectory directory)
-            {
-                subEntries.Clear();
-                foreach (var subEntry in directory.Entries)
-                {
-                    subEntries.Add(subEntry);
-                }
-
-                for(int i = subEntries.Count - 1; i >= 0; i--)
-                {
-                    var child = subEntries[i];
-                    stack.Push(child);
-                }
-            }
         }
-
-        subEntries.Clear();
     }
 }
